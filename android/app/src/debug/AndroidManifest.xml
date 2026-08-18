@@ -1,0 +1,9 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+    <!-- Le build de debug doit pouvoir viser un BFF local en HTTP simple
+         (`http://serveur.local:4534`, émulateur…). La release reste en HTTPS
+         strict : ce fichier n'est pas fusionné dans le variant release. -->
+    <application
+        android:usesCleartextTraffic="true"
+        tools:targetApi="28" />
+</manifest>
