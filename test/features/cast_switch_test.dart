@@ -19,7 +19,8 @@ class MockApiClient extends Mock implements ApiClient {}
 class FakeHandler extends Mock implements YouggyAudioHandler {
   final BehaviorSubject<List<MediaItem>> _queue =
       BehaviorSubject<List<MediaItem>>.seeded(const <MediaItem>[]);
-  final BehaviorSubject<MediaItem?> _mediaItem = BehaviorSubject<MediaItem?>.seeded(null);
+  final BehaviorSubject<MediaItem?> _mediaItem =
+      BehaviorSubject<MediaItem?>.seeded(null);
 
   RemotePlaybackTarget? remoteTarget;
   final List<String> published = <String>[];
@@ -39,7 +40,11 @@ class FakeHandler extends Mock implements YouggyAudioHandler {
   }
 
   @override
-  void publishRemoteState({required bool playing, required Duration position}) {
+  void publishRemoteState({
+    required bool playing,
+    required Duration position,
+    String? songId,
+  }) {
     published.add('${playing ? 'play' : 'pause'}@${position.inSeconds}');
   }
 
@@ -51,10 +56,10 @@ class FakeHandler extends Mock implements YouggyAudioHandler {
 }
 
 MediaItem itemOf(String songId) => MediaItem(
-      id: 'https://example/stream/$songId',
-      title: 'Titre $songId',
-      extras: <String, dynamic>{'songId': songId, 'artworkId': 'art-$songId'},
-    );
+  id: 'https://example/stream/$songId',
+  title: 'Titre $songId',
+  extras: <String, dynamic>{'songId': songId, 'artworkId': 'art-$songId'},
+);
 
 void main() {
   late MockCastService service;
@@ -81,14 +86,19 @@ void main() {
     when(() => service.play()).thenAnswer((_) async {});
     when(() => service.pause()).thenAnswer((_) async {});
     when(() => api.castToken()).thenAnswer((_) async => 'cast-jwt');
-    when(() => api.castStreamUrl(any(), any())).thenReturn('https://example/stream?auth=cast-jwt');
-    when(() => api.castCoverArtUrl(any(), any(), size: any(named: 'size')))
-        .thenReturn('https://example/cover?auth=cast-jwt');
-    when(() => service.loadQueue(
-          tracks: any(named: 'tracks'),
-          startIndex: any(named: 'startIndex'),
-          startAtMs: any(named: 'startAtMs'),
-        )).thenAnswer((_) async {});
+    when(
+      () => api.castStreamUrl(any(), any()),
+    ).thenReturn('https://example/stream?auth=cast-jwt');
+    when(
+      () => api.castCoverArtUrl(any(), any(), size: any(named: 'size')),
+    ).thenReturn('https://example/cover?auth=cast-jwt');
+    when(
+      () => service.loadQueue(
+        tracks: any(named: 'tracks'),
+        startIndex: any(named: 'startIndex'),
+        startAtMs: any(named: 'startAtMs'),
+      ),
+    ).thenAnswer((_) async {});
 
     cubit = CastCubit(service: service, handler: handler, api: api);
     await Future<void>.delayed(Duration.zero);
@@ -100,7 +110,10 @@ void main() {
   });
 
   Future<void> connect() async {
-    events.add(<String, dynamic>{'type': 'connected', 'deviceName': 'Google-Home-Cuisine'});
+    events.add(<String, dynamic>{
+      'type': 'connected',
+      'deviceName': 'Google-Home-Cuisine',
+    });
     await Future<void>.delayed(Duration.zero);
   }
 
@@ -112,30 +125,48 @@ void main() {
     expect(cubit.state.deviceName, 'Google-Home-Cuisine');
   });
 
-  test('une file choisie pendant la diffusion part vers le récepteur', () async {
-    await connect();
-    handler.loadForTest(<MediaItem>[itemOf('s1'), itemOf('s2'), itemOf('s3')]);
-    await Future<void>.delayed(Duration.zero);
+  test(
+    'une file choisie pendant la diffusion part vers le récepteur',
+    () async {
+      await connect();
+      handler.loadForTest(<MediaItem>[
+        itemOf('s1'),
+        itemOf('s2'),
+        itemOf('s3'),
+      ]);
+      await Future<void>.delayed(Duration.zero);
 
-    verify(() => service.loadQueue(
+      verify(
+        () => service.loadQueue(
           tracks: any(named: 'tracks'),
           startIndex: 0,
           startAtMs: 0,
-        )).called(1);
-  });
+        ),
+      ).called(1);
+    },
+  );
 
-  test('le récepteur démarre au titre choisi, pas au premier de la file', () async {
-    await connect();
-    handler.loadForTest(<MediaItem>[itemOf('s1'), itemOf('s2'), itemOf('s3')], startIndex: 2);
-    await Future<void>.delayed(Duration.zero);
+  test(
+    'le récepteur démarre au titre choisi, pas au premier de la file',
+    () async {
+      await connect();
+      handler.loadForTest(<MediaItem>[
+        itemOf('s1'),
+        itemOf('s2'),
+        itemOf('s3'),
+      ], startIndex: 2);
+      await Future<void>.delayed(Duration.zero);
 
-    // `player.currentIndex` serait encore périmé ici : c'est `mediaItem` qui fait foi.
-    verify(() => service.loadQueue(
+      // `player.currentIndex` serait encore périmé ici : c'est `mediaItem` qui fait foi.
+      verify(
+        () => service.loadQueue(
           tracks: any(named: 'tracks'),
           startIndex: 2,
           startAtMs: 0,
-        )).called(1);
-  });
+        ),
+      ).called(1);
+    },
+  );
 
   test('vider la file coupe le récepteur', () async {
     await connect();
@@ -156,25 +187,37 @@ void main() {
     verify(() => service.pause()).called(1);
   });
 
-  test('l’état du récepteur est recopié dans la notification système', () async {
-    await connect();
-    events.add(<String, dynamic>{'type': 'media', 'isPlaying': true, 'durationMs': 200000});
-    await Future<void>.delayed(Duration.zero);
+  test(
+    'l’état du récepteur est recopié dans la notification système',
+    () async {
+      await connect();
+      events.add(<String, dynamic>{
+        'type': 'media',
+        'isPlaying': true,
+        'durationMs': 200000,
+      });
+      await Future<void>.delayed(Duration.zero);
 
-    expect(handler.published, isNotEmpty);
-    expect(handler.published.last, startsWith('play@'));
-  });
+      expect(handler.published, isNotEmpty);
+      expect(handler.published.last, startsWith('play@'));
+    },
+  );
 
-  test('un échec de diffusion est signalé au lieu de laisser l’app muette', () async {
-    when(() => api.castToken()).thenThrow(ApiException('Le serveur ne répond pas.'));
+  test(
+    'un échec de diffusion est signalé au lieu de laisser l’app muette',
+    () async {
+      when(
+        () => api.castToken(),
+      ).thenThrow(ApiException('Le serveur ne répond pas.'));
 
-    await connect();
-    handler.loadForTest(<MediaItem>[itemOf('s1')]);
-    await Future<void>.delayed(Duration.zero);
+      await connect();
+      handler.loadForTest(<MediaItem>[itemOf('s1')]);
+      await Future<void>.delayed(Duration.zero);
 
-    expect(cubit.state.errorMessage, isNotNull);
-    expect(cubit.state.errorMessage, contains('Diffusion impossible'));
-  });
+      expect(cubit.state.errorMessage, isNotNull);
+      expect(cubit.state.errorMessage, contains('Diffusion impossible'));
+    },
+  );
 
   test('la déconnexion rend la main au lecteur local', () async {
     await connect();

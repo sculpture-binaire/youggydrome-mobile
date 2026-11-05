@@ -86,15 +86,15 @@ class PlayerState extends Equatable {
 
   @override
   List<Object?> get props => <Object?>[
-        current,
-        queue,
-        queueIndex,
-        playing,
-        processingState,
-        shuffleEnabled,
-        repeatMode,
-        volume,
-      ];
+    current,
+    queue,
+    queueIndex,
+    playing,
+    processingState,
+    shuffleEnabled,
+    repeatMode,
+    volume,
+  ];
 }
 
 /// Projette l'état du service audio vers l'interface et relaie les commandes.
@@ -103,13 +103,18 @@ class PlayerCubit extends Cubit<PlayerState> {
     required YouggyAudioHandler handler,
     required PlaybackService playback,
     required QueueSyncService queueSync,
-  })  : _handler = handler,
-        _playback = playback,
-        _queueSync = queueSync,
-        super(const PlayerState()) {
+  }) : _handler = handler,
+       _playback = playback,
+       _queueSync = queueSync,
+       super(const PlayerState()) {
     _stateSub = _handler.playbackState.listen(_onPlaybackState);
     _itemSub = _handler.mediaItem.listen(_onMediaItem);
     _queueSub = _handler.queue.listen(_onQueue);
+    _volumeSub = _handler.androidPlaybackInfo.listen((
+      AndroidPlaybackInfo info,
+    ) {
+      emit(state.copyWith(volume: _handler.volume));
+    });
   }
 
   final YouggyAudioHandler _handler;
@@ -119,6 +124,7 @@ class PlayerCubit extends Cubit<PlayerState> {
   late final StreamSubscription<PlaybackState> _stateSub;
   late final StreamSubscription<MediaItem?> _itemSub;
   late final StreamSubscription<List<MediaItem>> _queueSub;
+  late final StreamSubscription<AndroidPlaybackInfo> _volumeSub;
 
   PlaybackService get playback => _playback;
 
@@ -128,28 +134,34 @@ class PlayerCubit extends Cubit<PlayerState> {
       _handler.player.positionStream,
       _handler.player.bufferedPositionStream,
       _handler.player.durationStream,
-      (Duration position, Duration buffered, Duration? total) => PlaybackProgress(
-        position: position,
-        buffered: buffered,
-        total: total ?? state.current?.duration ?? Duration.zero,
-      ),
+      (Duration position, Duration buffered, Duration? total) =>
+          PlaybackProgress(
+            position: position,
+            buffered: buffered,
+            total: total ?? state.current?.duration ?? Duration.zero,
+          ),
     );
   }
 
   void _onPlaybackState(PlaybackState playbackState) {
-    emit(state.copyWith(
-      playing: playbackState.playing,
-      processingState: playbackState.processingState,
-      queueIndex: playbackState.queueIndex,
-      shuffleEnabled: playbackState.shuffleMode != AudioServiceShuffleMode.none,
-      repeatMode: playbackState.repeatMode,
-    ));
+    emit(
+      state.copyWith(
+        playing: playbackState.playing,
+        processingState: playbackState.processingState,
+        queueIndex: playbackState.queueIndex,
+        shuffleEnabled:
+            playbackState.shuffleMode != AudioServiceShuffleMode.none,
+        repeatMode: playbackState.repeatMode,
+      ),
+    );
   }
 
   void _onMediaItem(MediaItem? item) {
-    emit(item == null
-        ? state.copyWith(clearCurrent: true)
-        : state.copyWith(current: item));
+    emit(
+      item == null
+          ? state.copyWith(clearCurrent: true)
+          : state.copyWith(current: item),
+    );
   }
 
   void _onQueue(List<MediaItem> queue) {
@@ -170,9 +182,11 @@ class PlayerCubit extends Cubit<PlayerState> {
   Future<void> skipTo(int index) => _handler.skipToQueueItem(index);
 
   Future<void> toggleShuffle() {
-    return _handler.setShuffleMode(state.shuffleEnabled
-        ? AudioServiceShuffleMode.none
-        : AudioServiceShuffleMode.all);
+    return _handler.setShuffleMode(
+      state.shuffleEnabled
+          ? AudioServiceShuffleMode.none
+          : AudioServiceShuffleMode.all,
+    );
   }
 
   /// Cycle aucun → tout → un seul titre, comme les lecteurs usuels.
@@ -187,7 +201,7 @@ class PlayerCubit extends Cubit<PlayerState> {
 
   Future<void> setVolume(double volume) async {
     await _handler.setVolume(volume);
-    emit(state.copyWith(volume: volume));
+    emit(state.copyWith(volume: _handler.volume));
   }
 
   Future<void> removeFromQueue(int index) async {
@@ -210,6 +224,7 @@ class PlayerCubit extends Cubit<PlayerState> {
     await _stateSub.cancel();
     await _itemSub.cancel();
     await _queueSub.cancel();
+    await _volumeSub.cancel();
     return super.close();
   }
 }

@@ -49,7 +49,10 @@ class _NothingPlaying extends StatelessWidget {
         const Spacer(),
         const BrandLogo(size: 96),
         const SizedBox(height: 18),
-        const Text('Aucune lecture en cours', style: TextStyle(color: AppColors.textMuted)),
+        const Text(
+          'Aucune lecture en cours',
+          style: TextStyle(color: AppColors.textMuted),
+        ),
         const SizedBox(height: 6),
         const Text(
           'Choisis un album ou une playlist pour commencer.',
@@ -88,9 +91,17 @@ class _PlayerHeader extends StatelessWidget {
                     const SizedBox(width: 7),
                     RichText(
                       text: TextSpan(
-                        style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
+                        style: const TextStyle(
+                          fontSize: 16,
+                          fontWeight: FontWeight.w800,
+                        ),
                         children: <InlineSpan>[
-                          TextSpan(text: 'Youggy', style: TextStyle(color: AppColors.primaryOf(context))),
+                          TextSpan(
+                            text: 'Youggy',
+                            style: TextStyle(
+                              color: AppColors.primaryOf(context),
+                            ),
+                          ),
                           const TextSpan(text: 'Drome'),
                         ],
                       ),
@@ -100,7 +111,8 @@ class _PlayerHeader extends StatelessWidget {
                 const SizedBox(height: 2),
                 BlocBuilder<CastCubit, CastState>(
                   buildWhen: (CastState a, CastState b) =>
-                      a.connection != b.connection || a.deviceName != b.deviceName,
+                      a.connection != b.connection ||
+                      a.deviceName != b.deviceName,
                   builder: (BuildContext context, CastState cast) => Text(
                     cast.isConnected
                         ? 'Diffusion sur ${cast.deviceName ?? 'Chromecast'}'
@@ -108,7 +120,9 @@ class _PlayerHeader extends StatelessWidget {
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(
-                      color: cast.isConnected ? AppColors.primaryOf(context) : AppColors.textMuted,
+                      color: cast.isConnected
+                          ? AppColors.primaryOf(context)
+                          : AppColors.textMuted,
                       fontSize: 12.5,
                     ),
                   ),
@@ -163,7 +177,10 @@ class _Artwork extends StatelessWidget {
       decoration: BoxDecoration(
         borderRadius: BorderRadius.circular(20),
         boxShadow: AppColors.glowOf(context, blur: 44),
-        border: Border.all(color: AppColors.primaryOf(context).withValues(alpha: 0.35), width: 1.4),
+        border: Border.all(
+          color: AppColors.primaryOf(context).withValues(alpha: 0.35),
+          width: 1.4,
+        ),
       ),
       child: CoverImage(artworkId: state.artworkId, size: 800, radius: 19),
     );
@@ -185,7 +202,11 @@ class _TrackTitle extends StatelessWidget {
             children: <Widget>[
               Row(
                 children: <Widget>[
-                  Icon(Icons.graphic_eq_rounded, size: 15, color: AppColors.primaryOf(context)),
+                  Icon(
+                    Icons.graphic_eq_rounded,
+                    size: 15,
+                    color: AppColors.primaryOf(context),
+                  ),
                   const SizedBox(width: 6),
                   Text(
                     state.playing ? 'EN COURS' : 'EN PAUSE',
@@ -203,7 +224,11 @@ class _TrackTitle extends StatelessWidget {
                 state.current?.title ?? '',
                 maxLines: 2,
                 overflow: TextOverflow.ellipsis,
-                style: const TextStyle(fontSize: 27, fontWeight: FontWeight.w800, height: 1.15),
+                style: const TextStyle(
+                  fontSize: 27,
+                  fontWeight: FontWeight.w800,
+                  height: 1.15,
+                ),
               ),
               const SizedBox(height: 4),
               Text(
@@ -220,7 +245,10 @@ class _TrackTitle extends StatelessWidget {
                   state.current!.album!,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(color: AppColors.textMuted, fontSize: 14),
+                  style: const TextStyle(
+                    color: AppColors.textMuted,
+                    fontSize: 14,
+                  ),
                 ),
             ],
           ),
@@ -247,7 +275,8 @@ class _FavoriteButtonState extends State<_FavoriteButton> {
   String? _overrideSongId;
 
   bool get _starred {
-    final bool initial = widget.state.current?.extras?['starred'] as bool? ?? false;
+    final bool initial =
+        widget.state.current?.extras?['starred'] as bool? ?? false;
     if (_overrideSongId != widget.state.currentSongId) return initial;
     return _override ?? initial;
   }
@@ -265,7 +294,9 @@ class _FavoriteButtonState extends State<_FavoriteButton> {
     } on ApiException catch (error) {
       if (!mounted) return;
       setState(() => _override = !next);
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(error.message)));
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text(error.message)));
     }
   }
 
@@ -310,15 +341,17 @@ class _SeekBarState extends State<_SeekBar> {
     }
     return StreamBuilder<PlaybackProgress>(
       stream: context.read<PlayerCubit>().progressStream,
-      builder: (BuildContext context, AsyncSnapshot<PlaybackProgress> snapshot) {
-        final PlaybackProgress progress = snapshot.data ?? const PlaybackProgress();
-        return _buildBar(
-          context,
-          position: progress.position,
-          total: progress.total,
-          onSeek: (Duration d) => context.read<PlayerCubit>().seek(d),
-        );
-      },
+      builder:
+          (BuildContext context, AsyncSnapshot<PlaybackProgress> snapshot) {
+            final PlaybackProgress progress =
+                snapshot.data ?? const PlaybackProgress();
+            return _buildBar(
+              context,
+              position: progress.position,
+              total: progress.total,
+              onSeek: (Duration d) => context.read<PlayerCubit>().seek(d),
+            );
+          },
     );
   }
 
@@ -330,7 +363,8 @@ class _SeekBarState extends State<_SeekBar> {
   }) {
     final double max = total.inMilliseconds.toDouble();
     final double value =
-        _dragValue ?? position.inMilliseconds.toDouble().clamp(0, max <= 0 ? 1 : max);
+        _dragValue ??
+        position.inMilliseconds.toDouble().clamp(0, max <= 0 ? 1 : max);
     return Column(
       children: <Widget>[
         SliderTheme(
@@ -341,7 +375,9 @@ class _SeekBarState extends State<_SeekBar> {
           child: Slider(
             value: max <= 0 ? 0 : value,
             max: max <= 0 ? 1 : max,
-            onChanged: max <= 0 ? null : (double v) => setState(() => _dragValue = v),
+            onChanged: max <= 0
+                ? null
+                : (double v) => setState(() => _dragValue = v),
             onChangeEnd: (double v) {
               setState(() => _dragValue = null);
               onSeek(Duration(milliseconds: v.round()));
@@ -355,11 +391,17 @@ class _SeekBarState extends State<_SeekBar> {
             children: <Widget>[
               Text(
                 formatDuration(Duration(milliseconds: value.round())),
-                style: const TextStyle(color: AppColors.textMuted, fontSize: 12.5),
+                style: const TextStyle(
+                  color: AppColors.textMuted,
+                  fontSize: 12.5,
+                ),
               ),
               Text(
                 formatDuration(total),
-                style: const TextStyle(color: AppColors.textMuted, fontSize: 12.5),
+                style: const TextStyle(
+                  color: AppColors.textMuted,
+                  fontSize: 12.5,
+                ),
               ),
             ],
           ),
@@ -439,7 +481,10 @@ class _BigPlayButton extends StatelessWidget {
             ? const SizedBox(
                 width: 28,
                 height: 28,
-                child: CircularProgressIndicator(strokeWidth: 2.6, color: Colors.white),
+                child: CircularProgressIndicator(
+                  strokeWidth: 2.6,
+                  color: Colors.white,
+                ),
               )
             : Icon(playing ? Icons.pause_rounded : Icons.play_arrow_rounded),
       ),
@@ -448,7 +493,11 @@ class _BigPlayButton extends StatelessWidget {
 }
 
 class _CircleToggle extends StatelessWidget {
-  const _CircleToggle({required this.icon, required this.active, required this.onPressed});
+  const _CircleToggle({
+    required this.icon,
+    required this.active,
+    required this.onPressed,
+  });
 
   final IconData icon;
   final bool active;
@@ -464,16 +513,24 @@ class _CircleToggle extends StatelessWidget {
           iconSize: 22,
           style: IconButton.styleFrom(
             backgroundColor: AppColors.surface,
-            shape: const CircleBorder(side: BorderSide(color: AppColors.border)),
+            shape: const CircleBorder(
+              side: BorderSide(color: AppColors.border),
+            ),
             padding: const EdgeInsets.all(11),
           ),
-          icon: Icon(icon, color: active ? AppColors.primaryOf(context) : AppColors.textMuted),
+          icon: Icon(
+            icon,
+            color: active ? AppColors.primaryOf(context) : AppColors.textMuted,
+          ),
         ),
         if (active)
           Container(
             width: 5,
             height: 5,
-            decoration: BoxDecoration(shape: BoxShape.circle, color: AppColors.primaryOf(context)),
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              color: AppColors.primaryOf(context),
+            ),
           ),
       ],
     );
@@ -570,43 +627,46 @@ class _ActionBar extends StatelessWidget {
   }
 }
 
-class _VolumeSheet extends StatefulWidget {
+class _VolumeSheet extends StatelessWidget {
   const _VolumeSheet({required this.cubit});
 
   final PlayerCubit cubit;
 
   @override
-  State<_VolumeSheet> createState() => _VolumeSheetState();
-}
-
-class _VolumeSheetState extends State<_VolumeSheet> {
-  late double _volume = widget.cubit.state.volume;
-
-  @override
   Widget build(BuildContext context) {
-    return SafeArea(
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(20, 20, 20, 12),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: <Widget>[
-            const Text('Volume', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 16)),
-            Row(
-              children: <Widget>[
-                const Icon(Icons.volume_mute_rounded, color: AppColors.textMuted),
-                Expanded(
-                  child: Slider(
-                    value: _volume,
-                    onChanged: (double value) {
-                      setState(() => _volume = value);
-                      widget.cubit.setVolume(value);
-                    },
+    return BlocBuilder<PlayerCubit, PlayerState>(
+      bloc: cubit,
+      buildWhen: (PlayerState a, PlayerState b) => a.volume != b.volume,
+      builder: (BuildContext context, PlayerState state) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(20, 20, 20, 12),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              const Text(
+                'Volume',
+                style: TextStyle(fontWeight: FontWeight.w700, fontSize: 16),
+              ),
+              Row(
+                children: <Widget>[
+                  const Icon(
+                    Icons.volume_mute_rounded,
+                    color: AppColors.textMuted,
                   ),
-                ),
-                const Icon(Icons.volume_up_rounded, color: AppColors.textMuted),
-              ],
-            ),
-          ],
+                  Expanded(
+                    child: Slider(
+                      value: state.volume,
+                      onChanged: cubit.setVolume,
+                    ),
+                  ),
+                  const Icon(
+                    Icons.volume_up_rounded,
+                    color: AppColors.textMuted,
+                  ),
+                ],
+              ),
+            ],
+          ),
         ),
       ),
     );
@@ -614,7 +674,11 @@ class _VolumeSheetState extends State<_VolumeSheet> {
 }
 
 class _ActionItem extends StatelessWidget {
-  const _ActionItem({required this.icon, required this.label, required this.onTap});
+  const _ActionItem({
+    required this.icon,
+    required this.label,
+    required this.onTap,
+  });
 
   final IconData icon;
   final String label;
@@ -638,7 +702,13 @@ class _ActionItem extends StatelessWidget {
               child: Icon(icon, size: 20, color: AppColors.primaryOf(context)),
             ),
             const SizedBox(height: 6),
-            Text(label, style: const TextStyle(fontSize: 11.5, color: AppColors.textMuted)),
+            Text(
+              label,
+              style: const TextStyle(
+                fontSize: 11.5,
+                color: AppColors.textMuted,
+              ),
+            ),
           ],
         ),
       ),

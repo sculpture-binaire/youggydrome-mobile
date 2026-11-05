@@ -20,15 +20,21 @@ abstract class RemotePlaybackTarget {
   Future<void> remoteSkipToIndex(int index);
 
   Future<void> remoteStop();
+  Future<void> remoteSetVolume(double volume);
 }
 
 /// Handler audio_service : seul propriétaire du lecteur just_audio.
 ///
 /// Il expose l'état de lecture (`playbackState`, `mediaItem`, `queue`) que
 /// consomment la notification système, l'écran verrouillé et l'interface.
-class YouggyAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
-  YouggyAudioHandler({AudioPlayer? player}) : _player = player ?? AudioPlayer() {
-    _player.playbackEventStream.listen(_broadcastState, onError: _onPlayerError);
+class YouggyAudioHandler extends BaseAudioHandler
+    with QueueHandler, SeekHandler {
+  YouggyAudioHandler({AudioPlayer? player})
+    : _player = player ?? AudioPlayer() {
+    _player.playbackEventStream.listen(
+      _broadcastState,
+      onError: _onPlayerError,
+    );
     _player.currentIndexStream.listen(_onIndexChanged);
     _player.playerStateStream.listen(_onPlayerStateChanged);
   }
@@ -37,9 +43,11 @@ class YouggyAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
 
   /// Récepteur Cast actif, `null` quand la lecture est locale.
   RemotePlaybackTarget? _remote;
+  double _remoteVolume = 1;
 
   /// Émis à chaque changement de piste : alimente le scrobble et la sauvegarde de file.
-  final StreamController<MediaItem?> _trackChanges = StreamController<MediaItem?>.broadcast();
+  final StreamController<MediaItem?> _trackChanges =
+      StreamController<MediaItem?>.broadcast();
   Stream<MediaItem?> get trackChanges => _trackChanges.stream;
 
   AudioPlayer get player => _player;
@@ -58,7 +66,12 @@ class YouggyAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
   /// ne joue, et `loadQueue` appelait `play()` juste après).
   Future<void> setRemoteTarget(RemotePlaybackTarget? target) async {
     _remote = target;
-    if (target != null) await _player.pause();
+    if (target != null) {
+      publishRemoteVolume(_remoteVolume);
+      await _player.pause();
+    } else {
+      androidPlaybackInfo.add(LocalAndroidPlaybackInfo());
+    }
   }
 
   /// Remplace la file par [items] et démarre à [startIndex].
@@ -84,17 +97,21 @@ class YouggyAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
     if (autoPlay && _remote == null) await _player.play();
   }
 
-  AudioSource _toSource(MediaItem item) => AudioSource.uri(Uri.parse(item.id), tag: item);
+  AudioSource _toSource(MediaItem item) =>
+      AudioSource.uri(Uri.parse(item.id), tag: item);
 
   @override
   Future<void> addQueueItems(List<MediaItem> mediaItems) async {
     if (mediaItems.isEmpty) return;
     queue.add(<MediaItem>[...queue.value, ...mediaItems]);
-    await _player.addAudioSources(mediaItems.map(_toSource).toList(growable: false));
+    await _player.addAudioSources(
+      mediaItems.map(_toSource).toList(growable: false),
+    );
   }
 
   @override
-  Future<void> addQueueItem(MediaItem mediaItem) => addQueueItems(<MediaItem>[mediaItem]);
+  Future<void> addQueueItem(MediaItem mediaItem) =>
+      addQueueItems(<MediaItem>[mediaItem]);
 
   /// Insère juste après la piste courante (« Lire ensuite »).
   Future<void> playNext(MediaItem item) async {
@@ -115,7 +132,9 @@ class YouggyAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
 
   Future<void> moveQueueItem(int from, int to) async {
     final List<MediaItem> items = <MediaItem>[...queue.value];
-    if (from < 0 || from >= items.length || to < 0 || to >= items.length) return;
+    if (from < 0 || from >= items.length || to < 0 || to >= items.length) {
+      return;
+    }
     items.insert(to, items.removeAt(from));
     queue.add(items);
     await _player.moveAudioSource(from, to);
@@ -128,11 +147,13 @@ class YouggyAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
     queue.add(const <MediaItem>[]);
     mediaItem.add(null);
     _trackChanges.add(null);
-    playbackState.add(playbackState.value.copyWith(
-      processingState: AudioProcessingState.idle,
-      playing: false,
-      queueIndex: null,
-    ));
+    playbackState.add(
+      playbackState.value.copyWith(
+        processingState: AudioProcessingState.idle,
+        playing: false,
+        queueIndex: null,
+      ),
+    );
   }
 
   @override
@@ -212,28 +233,83 @@ class YouggyAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
     playbackState.add(playbackState.value.copyWith(repeatMode: repeatMode));
   }
 
-  Future<void> setVolume(double volume) => _player.setVolume(volume.clamp(0, 1));
+  Future<void> setVolume(double volume) async {
+    final double value = volume.clamp(0.0, 1.0);
+    final RemotePlaybackTarget? remote = _remote;
+    if (remote != null) {
+      // Update immediately so repeated hardware presses accumulate correctly.
+      publishRemoteVolume(value);
+      await remote.remoteSetVolume(value);
+    } else {
+      await _player.setVolume(value);
+    }
+  }
 
-  double get volume => _player.volume;
+  double get volume => isRemote ? _remoteVolume : _player.volume;
+
+  /// Declare the Cast receiver as Android's volume target (also on lock screen).
+  void publishRemoteVolume(double volume) {
+    if (!isRemote || !volume.isFinite) return;
+    _remoteVolume = volume.clamp(0.0, 1.0);
+    androidPlaybackInfo.add(
+      RemoteAndroidPlaybackInfo(
+        volumeControlType: AndroidVolumeControlType.absolute,
+        maxVolume: 100,
+        volume: (_remoteVolume * 100).round(),
+      ),
+    );
+  }
+
+  @override
+  Future<void> androidSetRemoteVolume(int volumeIndex) async {
+    if (isRemote) await setVolume(volumeIndex / 100);
+  }
+
+  @override
+  Future<void> androidAdjustRemoteVolume(
+    AndroidVolumeDirection direction,
+  ) async {
+    if (isRemote && direction != AndroidVolumeDirection.same) {
+      await setVolume(_remoteVolume + direction.index * 0.05);
+    }
+  }
 
   /// Reflète l'état du récepteur dans la notification système et l'interface
   /// pendant une diffusion : sans cela, la notification afficherait l'état du
   /// lecteur local, resté en pause.
-  void publishRemoteState({required bool playing, required Duration position}) {
+  void publishRemoteState({
+    required bool playing,
+    required Duration position,
+    String? songId,
+  }) {
     if (_remote == null) return;
-    playbackState.add(playbackState.value.copyWith(
-      controls: _controlsFor(playing: playing),
-      systemActions: const <MediaAction>{MediaAction.seek},
-      androidCompactActionIndices: const <int>[0, 1, 2],
-      processingState: AudioProcessingState.ready,
-      playing: playing,
-      updatePosition: position,
-      bufferedPosition: position,
-      speed: 1,
-    ));
+    final List<MediaItem> items = queue.value;
+    final int index = items.indexWhere(
+      (MediaItem item) =>
+          item.extras?['songId'] ==
+          (songId ?? mediaItem.value?.extras?['songId']),
+    );
+    if (index >= 0 && mediaItem.value != items[index]) {
+      mediaItem.add(items[index]);
+      _trackChanges.add(items[index]);
+    }
+    playbackState.add(
+      playbackState.value.copyWith(
+        controls: _controlsFor(playing: playing),
+        systemActions: const <MediaAction>{MediaAction.seek},
+        androidCompactActionIndices: const <int>[0, 1, 2],
+        processingState: AudioProcessingState.ready,
+        playing: playing,
+        updatePosition: position,
+        bufferedPosition: position,
+        speed: 1,
+        queueIndex: index >= 0 ? index : playbackState.value.queueIndex,
+      ),
+    );
   }
 
   void _onIndexChanged(int? index) {
+    if (_remote != null) return;
     final List<MediaItem> items = queue.value;
     if (index == null || index < 0 || index >= items.length) return;
     mediaItem.add(items[index]);
@@ -241,16 +317,19 @@ class YouggyAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
   }
 
   void _onPlayerStateChanged(PlayerState state) {
-    if (state.processingState == ProcessingState.completed && !_player.playing) {
+    if (state.processingState == ProcessingState.completed &&
+        !_player.playing) {
       _trackChanges.add(null);
     }
   }
 
   void _onPlayerError(Object error, StackTrace stackTrace) {
-    playbackState.add(playbackState.value.copyWith(
-      processingState: AudioProcessingState.error,
-      errorMessage: 'Lecture impossible.',
-    ));
+    playbackState.add(
+      playbackState.value.copyWith(
+        processingState: AudioProcessingState.error,
+        errorMessage: 'Lecture impossible.',
+      ),
+    );
   }
 
   void _broadcastState(PlaybackEvent event) {
@@ -258,17 +337,19 @@ class YouggyAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
     // le lecteur local est en pause et écraserait la notification.
     if (_remote != null) return;
     final bool playing = _player.playing;
-    playbackState.add(playbackState.value.copyWith(
-      controls: _controlsFor(playing: playing),
-      systemActions: const <MediaAction>{MediaAction.seek},
-      androidCompactActionIndices: const <int>[0, 1, 2],
-      processingState: _mapProcessingState(_player.processingState),
-      playing: playing,
-      updatePosition: _player.position,
-      bufferedPosition: _player.bufferedPosition,
-      speed: _player.speed,
-      queueIndex: event.currentIndex,
-    ));
+    playbackState.add(
+      playbackState.value.copyWith(
+        controls: _controlsFor(playing: playing),
+        systemActions: const <MediaAction>{MediaAction.seek},
+        androidCompactActionIndices: const <int>[0, 1, 2],
+        processingState: _mapProcessingState(_player.processingState),
+        playing: playing,
+        updatePosition: _player.position,
+        bufferedPosition: _player.bufferedPosition,
+        speed: _player.speed,
+        queueIndex: event.currentIndex,
+      ),
+    );
   }
 
   List<MediaControl> _controlsFor({required bool playing}) {

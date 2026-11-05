@@ -6,6 +6,7 @@ import android.os.Handler
 import android.os.Looper
 import androidx.mediarouter.media.MediaRouteSelector
 import androidx.mediarouter.media.MediaRouter
+import com.google.android.gms.cast.Cast
 import com.google.android.gms.cast.CastMediaControlIntent
 import com.google.android.gms.cast.MediaInfo
 import com.google.android.gms.cast.MediaMetadata
@@ -53,6 +54,7 @@ class YouggyCastPlugin(private val appContext: Context) :
     private var scanning = false
 
     private var remoteMediaClient: RemoteMediaClient? = null
+    private var attachedSession: CastSession? = null
     private var lastPositionMs: Long = 0
     private var lastContentId: String? = null
 
@@ -107,7 +109,11 @@ class YouggyCastPlugin(private val appContext: Context) :
             "previous" -> { main.post { remoteMediaClient?.queuePrev(null) }; result.success(null) }
             "setVolume" -> {
                 val v = (call.argument<Number>("volume") ?: 1.0).toDouble()
-                main.post { try { castContext?.sessionManager?.currentCastSession?.volume = v } catch (_: Exception) {} }
+                main.post {
+                    try {
+                        attachedSession?.volume = v.coerceIn(0.0, 1.0)
+                    } catch (_: Exception) {}
+                }
                 result.success(null)
             }
             "stop" -> { main.post { remoteMediaClient?.stop() }; result.success(null) }
@@ -192,20 +198,34 @@ class YouggyCastPlugin(private val appContext: Context) :
 
     private fun attachSession(session: CastSession) {
         val client = session.remoteMediaClient ?: return
+        detachRemoteClient()
+        attachedSession = session
+        session.addCastListener(volumeListener)
         remoteMediaClient = client
         client.registerCallback(remoteCallback)
         client.addProgressListener(progressListener, 500)
         val device = session.castDevice?.friendlyName ?: "Chromecast"
-        send(mapOf("type" to "connected", "deviceName" to device))
+        send(mapOf("type" to "connected", "deviceName" to device, "volume" to session.volume))
         emitMediaStatus()
     }
 
     private fun detachRemoteClient() {
+        attachedSession?.removeCastListener(volumeListener)
+        attachedSession = null
         remoteMediaClient?.let {
             it.unregisterCallback(remoteCallback)
             it.removeProgressListener(progressListener)
         }
         remoteMediaClient = null
+    }
+
+    private val volumeListener = object : Cast.Listener() {
+        override fun onVolumeChanged() = emitVolume()
+    }
+
+    private fun emitVolume() {
+        val session = attachedSession ?: return
+        send(mapOf("type" to "volume", "volume" to session.volume))
     }
 
     private val progressListener = RemoteMediaClient.ProgressListener { progressMs, durationMs ->

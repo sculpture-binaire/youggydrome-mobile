@@ -63,15 +63,15 @@ class CastState extends Equatable {
 
   @override
   List<Object?> get props => <Object?>[
-        supported,
-        connection,
-        deviceName,
-        devices,
-        remotePlaying,
-        remotePosition,
-        remoteDuration,
-        errorMessage,
-      ];
+    supported,
+    connection,
+    deviceName,
+    devices,
+    remotePlaying,
+    remotePosition,
+    remoteDuration,
+    errorMessage,
+  ];
 }
 
 /// Orchestrateur de la sortie Cast : bascule lecture locale (just_audio) vers un
@@ -85,10 +85,10 @@ class CastCubit extends Cubit<CastState> implements RemotePlaybackTarget {
     required CastService service,
     required YouggyAudioHandler handler,
     required ApiClient api,
-  })  : _service = service,
-        _handler = handler,
-        _api = api,
-        super(const CastState()) {
+  }) : _service = service,
+       _handler = handler,
+       _api = api,
+       super(const CastState()) {
     _bootstrap();
   }
 
@@ -119,16 +119,29 @@ class CastCubit extends Cubit<CastState> implements RemotePlaybackTarget {
       case 'availability':
         final bool available = event['available'] == true;
         if (!state.isConnected) {
-          emit(state.copyWith(
-            connection: available ? CastConnection.available : CastConnection.unavailable,
-          ));
+          emit(
+            state.copyWith(
+              connection: available
+                  ? CastConnection.available
+                  : CastConnection.unavailable,
+            ),
+          );
         }
         break;
       case 'routes':
         emit(state.copyWith(devices: CastService.parseRoutes(event['routes'])));
         break;
       case 'connected':
-        _onConnected((event['deviceName'] ?? 'Chromecast').toString());
+        _onConnected(
+          (event['deviceName'] ?? 'Chromecast').toString(),
+          volume: (event['volume'] as num?)?.toDouble(),
+        );
+        break;
+      case 'volume':
+        final dynamic volume = event['volume'];
+        if (state.isConnected && volume is num) {
+          _handler.publishRemoteVolume(volume.toDouble());
+        }
         break;
       case 'disconnected':
         _onDisconnected(
@@ -137,18 +150,30 @@ class CastCubit extends Cubit<CastState> implements RemotePlaybackTarget {
         );
         break;
       case 'media':
-        emit(state.copyWith(
-          remotePlaying: event['isPlaying'] == true,
-          remoteDuration: Duration(milliseconds: _asInt(event['durationMs'])),
-        ));
-        _publishRemoteState();
+        if (!state.isConnected) break;
+        final String songId = (event['contentId'] ?? '').toString();
+        if (_handler.queue.value.any(
+          (MediaItem item) => item.extras?['songId'] == songId,
+        )) {
+          _castedSongId = songId;
+        }
+        emit(
+          state.copyWith(
+            remotePlaying: event['isPlaying'] == true,
+            remotePosition: Duration(milliseconds: _asInt(event['positionMs'])),
+            remoteDuration: Duration(milliseconds: _asInt(event['durationMs'])),
+          ),
+        );
+        _publishRemoteState(songId: songId);
         break;
       case 'progress':
         final int dur = _asInt(event['durationMs']);
-        emit(state.copyWith(
-          remotePosition: Duration(milliseconds: _asInt(event['positionMs'])),
-          remoteDuration: dur > 0 ? Duration(milliseconds: dur) : null,
-        ));
+        emit(
+          state.copyWith(
+            remotePosition: Duration(milliseconds: _asInt(event['positionMs'])),
+            remoteDuration: dur > 0 ? Duration(milliseconds: dur) : null,
+          ),
+        );
         _publishRemoteState();
         break;
       default:
@@ -158,18 +183,21 @@ class CastCubit extends Cubit<CastState> implements RemotePlaybackTarget {
 
   // ----------------------------------------------------------------- bascule
 
-  Future<void> _onConnected(String deviceName) async {
+  Future<void> _onConnected(String deviceName, {double? volume}) async {
     final Duration localPos = _handler.position;
     final List<MediaItem> queue = _handler.queue.value;
     final int localIndex = _currentQueueIndex(queue);
     // Couper le son local AVANT tout : tant que le handler n'a pas sa cible, un
     // « Ecouter » lance entre-temps demarrerait la lecture sur le telephone.
     await _handler.setRemoteTarget(this);
-    emit(state.copyWith(
-      connection: CastConnection.connected,
-      deviceName: deviceName,
-      clearError: true,
-    ));
+    if (volume != null) _handler.publishRemoteVolume(volume);
+    emit(
+      state.copyWith(
+        connection: CastConnection.connected,
+        deviceName: deviceName,
+        clearError: true,
+      ),
+    );
     await _tryCast(startIndex: localIndex, startAtMs: localPos.inMilliseconds);
   }
 
@@ -177,19 +205,23 @@ class CastCubit extends Cubit<CastState> implements RemotePlaybackTarget {
     _castedSignature = '';
     _castedSongId = null;
     await _handler.setRemoteTarget(null);
-    emit(state.copyWith(
-      connection: CastConnection.available,
-      clearDevice: true,
-      clearError: true,
-      remotePlaying: false,
-      remotePosition: Duration.zero,
-      remoteDuration: Duration.zero,
-    ));
+    emit(
+      state.copyWith(
+        connection: CastConnection.available,
+        clearDevice: true,
+        clearError: true,
+        remotePlaying: false,
+        remotePosition: Duration.zero,
+        remoteDuration: Duration.zero,
+      ),
+    );
     final List<MediaItem> queue = _handler.queue.value;
     if (queue.isEmpty) return;
     int index = _currentQueueIndex(queue);
     if (contentId.isNotEmpty) {
-      final int found = queue.indexWhere((MediaItem it) => it.extras?['songId'] == contentId);
+      final int found = queue.indexWhere(
+        (MediaItem it) => it.extras?['songId'] == contentId,
+      );
       if (found >= 0) index = found;
     }
     try {
@@ -207,14 +239,17 @@ class CastCubit extends Cubit<CastState> implements RemotePlaybackTarget {
       return;
     }
     final String signature = _signatureOf(queue);
-    if (signature == _castedSignature) return;
     // Nouvelle selection pendant le cast : on la renvoie au recepteur. Reprendre
     // a la position distante quand le titre courant ne change pas (cas d'un
     // simple ajout a la file), sinon repartir du debut du nouveau titre.
     final int index = _currentQueueIndex(queue);
     final String? songId = queue[index].extras?['songId'] as String?;
-    final int startAtMs =
-        songId != null && songId == _castedSongId ? state.remotePosition.inMilliseconds : 0;
+    // Un clic sur un autre titre du même album conserve la même file, mais
+    // constitue bien une nouvelle demande de lecture.
+    if (signature == _castedSignature && songId == _castedSongId) return;
+    final int startAtMs = songId != null && songId == _castedSongId
+        ? state.remotePosition.inMilliseconds
+        : 0;
     _tryCast(startIndex: index, startAtMs: startAtMs);
   }
 
@@ -224,28 +259,40 @@ class CastCubit extends Cubit<CastState> implements RemotePlaybackTarget {
   /// `player.currentIndex` ne l'est qu'une fois les sources chargees : se fier
   /// au lecteur ici casterait le morceau precedent.
   int _currentQueueIndex(List<MediaItem> queue) {
-    final String? songId = _handler.mediaItem.value?.extras?['songId'] as String?;
+    final String? songId =
+        _handler.mediaItem.value?.extras?['songId'] as String?;
     if (songId == null) return 0;
-    final int found = queue.indexWhere((MediaItem it) => it.extras?['songId'] == songId);
+    final int found = queue.indexWhere(
+      (MediaItem it) => it.extras?['songId'] == songId,
+    );
     return found < 0 ? 0 : found;
   }
 
   /// Envoie la file au recepteur en signalant l'echec a l'interface : sans son
   /// retour, une diffusion qui echoue laisse l'application muette (le lecteur
   /// local est deliberement coupe) sans rien afficher.
-  Future<void> _tryCast({required int startIndex, required int startAtMs}) async {
+  Future<void> _tryCast({
+    required int startIndex,
+    required int startAtMs,
+  }) async {
     try {
       await _castCurrentQueue(startIndex: startIndex, startAtMs: startAtMs);
     } catch (_) {
       if (!isClosed) {
-        emit(state.copyWith(
-          errorMessage: 'Diffusion impossible : le récepteur n’a pas pu charger le flux.',
-        ));
+        emit(
+          state.copyWith(
+            errorMessage:
+                'Diffusion impossible : le récepteur n’a pas pu charger le flux.',
+          ),
+        );
       }
     }
   }
 
-  Future<void> _castCurrentQueue({required int startIndex, required int startAtMs}) async {
+  Future<void> _castCurrentQueue({
+    required int startIndex,
+    required int startAtMs,
+  }) async {
     final List<MediaItem> queue = _handler.queue.value;
     if (queue.isEmpty) {
       _castedSignature = '';
@@ -258,18 +305,26 @@ class CastCubit extends Cubit<CastState> implements RemotePlaybackTarget {
       final String? songId = item.extras?['songId'] as String?;
       if (songId == null) continue;
       final String? artworkId = item.extras?['artworkId'] as String?;
-      tracks.add(CastTrack(
-        songId: songId,
-        url: _api.castStreamUrl(songId, token),
-        title: item.title,
-        artist: item.artist ?? '',
-        album: item.album ?? '',
-        imageUrl: artworkId == null ? '' : _api.castCoverArtUrl(artworkId, token),
-      ));
+      tracks.add(
+        CastTrack(
+          songId: songId,
+          url: _api.castStreamUrl(songId, token),
+          title: item.title,
+          artist: item.artist ?? '',
+          album: item.album ?? '',
+          imageUrl: artworkId == null
+              ? ''
+              : _api.castCoverArtUrl(artworkId, token),
+        ),
+      );
     }
     if (tracks.isEmpty) return;
     final int idx = startIndex.clamp(0, tracks.length - 1);
-    await _service.loadQueue(tracks: tracks, startIndex: idx, startAtMs: startAtMs);
+    await _service.loadQueue(
+      tracks: tracks,
+      startIndex: idx,
+      startAtMs: startAtMs,
+    );
     _castedSignature = _signatureOf(queue);
     _castedSongId = tracks[idx].songId;
   }
@@ -293,6 +348,7 @@ class CastCubit extends Cubit<CastState> implements RemotePlaybackTarget {
 
   Future<void> toggleRemotePlayPause() =>
       state.remotePlaying ? _service.pause() : _service.play();
+  @override
   Future<void> remoteSetVolume(double volume) => _service.setVolume(volume);
 
   // ------------------------------------- commandes relayees par le handler
@@ -311,7 +367,8 @@ class CastCubit extends Cubit<CastState> implements RemotePlaybackTarget {
   Future<void> remotePrevious() => _service.previous();
 
   @override
-  Future<void> remoteSeek(Duration position) => _service.seek(position.inMilliseconds);
+  Future<void> remoteSeek(Duration position) =>
+      _service.seek(position.inMilliseconds);
 
   @override
   Future<void> remoteStop() => _service.stop();
@@ -324,10 +381,11 @@ class CastCubit extends Cubit<CastState> implements RemotePlaybackTarget {
 
   /// Recopie l'etat du recepteur dans la notification systeme et l'ecran
   /// verrouille, que le handler ne peut plus alimenter depuis le lecteur local.
-  void _publishRemoteState() {
+  void _publishRemoteState({String? songId}) {
     _handler.publishRemoteState(
       playing: state.remotePlaying,
       position: state.remotePosition,
+      songId: songId,
     );
   }
 
